@@ -1,3 +1,12 @@
+import csv
+import gzip
+
+
+def _leer_datos():
+    with gzip.open("data/data.csv.gz", "rt", encoding="utf-8") as f:
+        return [fila for fila in csv.reader(f, delimiter="	") if fila]
+
+
 def pregunta_07():
     """
     Para cada valor distinto de la segunda columna (`value`), construya la
@@ -11,4 +20,7 @@ def pregunta_07():
         [(0, ["C"]), (1, ["E", "B", "E"]), (2, ["A", "E"]), ...]
     """
 
-    raise NotImplementedError
+    letras = {}
+    for fila in _leer_datos():
+        letras.setdefault(int(fila[1]), []).append(fila[0])
+    return sorted(letras.items())

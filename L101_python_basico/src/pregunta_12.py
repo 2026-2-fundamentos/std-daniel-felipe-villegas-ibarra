@@ -1,3 +1,12 @@
+import csv
+import gzip
+
+
+def _leer_datos():
+    with gzip.open("data/data.csv.gz", "rt", encoding="utf-8") as f:
+        return [fila for fila in csv.reader(f, delimiter="	") if fila]
+
+
 def pregunta_12():
     """
     Para cada letra de la primera columna (`letter`), sume todos los valores
@@ -9,4 +18,8 @@ def pregunta_12():
         {"A": 177, "B": 187, "C": 114, ...}
     """
 
-    raise NotImplementedError
+    sumas = {}
+    for fila in _leer_datos():
+        total = sum(int(par.split(":")[1]) for par in fila[4].split(","))
+        sumas[fila[0]] = sumas.get(fila[0], 0) + total
+    return dict(sorted(sumas.items()))
