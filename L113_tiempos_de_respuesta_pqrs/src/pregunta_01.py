@@ -1,4 +1,16 @@
+import os
+
+import numpy as np
 import pandas as pd
+
+DIAS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+PLAZO_DIAS_HABILES = 15
+
+
+def _leer_canal(archivo, canal):
+    df = pd.read_csv(archivo).drop_duplicates()
+    df["channel"] = canal
+    return df
 
 
 def pregunta_01() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -61,4 +73,86 @@ def pregunta_01() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         ...
     """
 
-    raise NotImplementedError
+    df = pd.concat(
+        [
+            _leer_canal("data/historical_requests_letter.csv.gz", "letter"),
+            _leer_canal("data/historical_requests_web.csv.gz", "web"),
+        ],
+        ignore_index=True,
+    )
+
+    df["in_date"] = pd.to_datetime(df["in_date"])
+    df["out_date"] = pd.to_datetime(df["out_date"])
+    df["year"] = df["in_date"].dt.year
+    df["answered"] = df["out_date"].notna()
+
+    # Dias calendario y dias habiles (lunes a viernes) de (in_date, out_date]
+    df["calendar_days"] = (df["out_date"] - df["in_date"]).dt.days
+    respondidas = df["answered"]
+    inicio = (df.loc[respondidas, "in_date"] + pd.Timedelta(days=1)).values.astype(
+        "datetime64[D]"
+    )
+    fin = (df.loc[respondidas, "out_date"] + pd.Timedelta(days=1)).values.astype(
+        "datetime64[D]"
+    )
+    df["business_days"] = np.nan
+    df.loc[respondidas, "business_days"] = np.busday_count(inicio, fin)
+
+    df["on_time"] = df["answered"] & (df["business_days"] <= PLAZO_DIAS_HABILES)
+
+    # 1. Resumen por canal
+    channels = (
+        df.groupby("channel")
+        .agg(
+            requests=("channel", "size"),
+            answered=("answered", "sum"),
+            median_business_days=("business_days", "median"),
+            on_time_rate=("on_time", "mean"),
+        )
+        .reset_index()
+    )
+    channels["pending"] = channels["requests"] - channels["answered"]
+    channels = channels[
+        [
+            "channel",
+            "requests",
+            "answered",
+            "pending",
+            "median_business_days",
+            "on_time_rate",
+        ]
+    ]
+
+    # 2. Resumen por anio y canal
+    yearly = (
+        df.groupby(["year", "channel"])
+        .agg(
+            requests=("channel", "size"),
+            answered=("answered", "sum"),
+            on_time_rate=("on_time", "mean"),
+        )
+        .reset_index()
+        .sort_values(["year", "channel"])
+    )
+    yearly["pending"] = yearly["requests"] - yearly["answered"]
+    yearly = yearly[["year", "channel", "requests", "pending", "on_time_rate"]]
+
+    # 3. Resumen por dia de entrada
+    days = (
+        df.groupby("day_name")
+        .agg(
+            requests=("channel", "size"),
+            median_calendar_days=("calendar_days", "median"),
+            median_business_days=("business_days", "median"),
+        )
+        .reindex(DIAS)
+        .rename_axis("day_name")
+        .reset_index()
+    )
+
+    os.makedirs("submission", exist_ok=True)
+    channels.to_csv("submission/channel_summary.csv", index=False)
+    yearly.to_csv("submission/yearly_summary.csv", index=False)
+    days.to_csv("submission/entry_day_summary.csv", index=False)
+
+    return channels, yearly, days
