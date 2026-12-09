@@ -1,3 +1,35 @@
+import csv
+import gzip
+import json
+import os
+import re
+
+COLUMNAS_REQUERIDAS = [
+    "supplier_id",
+    "supplier",
+    "country",
+    "city",
+    "purchase_date",
+    "amount",
+    "discount",
+    "weight",
+    "units",
+    "unit_price",
+    "contact_email",
+]
+
+PATRON_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _normalizar_encabezado(nombre):
+    nombre = nombre.replace("﻿", "").strip().lower()
+    return re.sub(r"\s+", "_", nombre)
+
+
+def _es_faltante(valor):
+    return valor.strip() in ("", "N/A")
+
+
 def main():
     """
     Antes de limpiar o analizar un conjunto de datos, un analista debe
@@ -48,4 +80,66 @@ def main():
         }
     """
 
-    raise NotImplementedError
+    with gzip.open("data/ventas.csv.gz", "rt", encoding="utf-8-sig", newline="") as f:
+        lector = csv.reader(f)
+        encabezados = [_normalizar_encabezado(h) for h in next(lector)]
+        filas = [fila for fila in lector if fila]
+
+    registros = [dict(zip(encabezados, fila)) for fila in filas]
+
+    # Filas identicas a una anterior
+    vistas = set()
+    duplicadas = 0
+    for fila in filas:
+        clave = tuple(fila)
+        if clave in vistas:
+            duplicadas += 1
+        vistas.add(clave)
+
+    # Filas cuyo supplier_id aparece mas de una vez
+    conteo_ids = {}
+    for registro in registros:
+        conteo_ids[registro["supplier_id"]] = conteo_ids.get(registro["supplier_id"], 0) + 1
+    filas_id_duplicado = sum(c for c in conteo_ids.values() if c > 1)
+
+    faltantes = {
+        columna: sum(_es_faltante(r[columna]) for r in registros)
+        for columna in encabezados
+    }
+
+    emails_invalidos = sum(
+        not PATRON_EMAIL.match(r["contact_email"].strip()) for r in registros
+    )
+
+    unidades_invalidas = 0
+    for registro in registros:
+        valor = registro["units"].strip()
+        if _es_faltante(valor):
+            continue
+        try:
+            numero = float(valor)
+        except ValueError:
+            continue
+        if numero <= 0 or not numero.is_integer():
+            unidades_invalidas += 1
+
+    reporte = {
+        "row_count": len(registros),
+        "column_count": len(encabezados),
+        "missing_required_columns": sorted(
+            set(COLUMNAS_REQUERIDAS) - set(encabezados)
+        ),
+        "unexpected_columns": sorted(set(encabezados) - set(COLUMNAS_REQUERIDAS)),
+        "duplicate_row_count": duplicadas,
+        "duplicate_supplier_id_row_count": filas_id_duplicado,
+        "missing_value_count_by_column": faltantes,
+        "invalid_email_count": emails_invalidos,
+        "invalid_unit_count": unidades_invalidas,
+        "country_values": sorted({r["country"] for r in registros}),
+    }
+
+    os.makedirs("submission", exist_ok=True)
+    with open("submission/data_quality_report.json", "w", encoding="utf-8") as f:
+        json.dump(reporte, f, ensure_ascii=False, indent=2)
+
+    return reporte
